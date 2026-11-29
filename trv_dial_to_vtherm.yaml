@@ -37,34 +37,67 @@ blueprint:
         entity:
           filter:
             - domain: climate
+    settle_time:
+      name: Settle time
+      description: >
+        How long the TRV's setpoint must stay unchanged before it is copied to
+        the Versatile Thermostat. Bridges the delay between VTherm sending a
+        value and the TRV reporting it, and lets you finish turning the dial.
+        Raise it if values still jump back and forth.
+      default: 10
+      selector:
+        number:
+          min: 3
+          max: 60
+          unit_of_measurement: s
+          mode: box
 
-mode: single
+mode: restart
+max_exceeded: silent
 
 variables:
+  trv: !input trv_entity
   vtherm: !input vtherm_entity
 
 triggers:
   - trigger: state
     entity_id: !input trv_entity
     attribute: temperature
-
-conditions:
-  # Only act when the TRV's setpoint differs from the Versatile Thermostat's
-  # target. When VT or a scheduler changes the target, VT updates its own
-  # target first and then writes it to the TRV, so the two already match and
-  # nothing happens. Only a real dial change creates a mismatch.
-  - condition: template
-    value_template: >
-      {% set new = trigger.to_state.attributes.temperature if trigger.to_state else none %}
-      {% set vt = state_attr(vtherm, 'temperature') %}
-      {{ trigger.from_state is not none
-         and new is not none
-         and vt is not none
-         and (new | float(0)) != (vt | float(0)) }}
+    id: trv
+  - trigger: state
+    entity_id: !input vtherm_entity
+    attribute: temperature
+    id: vtherm
 
 actions:
+  # A Versatile Thermostat target change (from a scheduler, preset, the UI or
+  # this automation) restarts the automation and lands here, which cancels any
+  # TRV sync still waiting below. The VTherm's change always wins.
+  - condition: trigger
+    id: trv
+
+  # The TRV reports a new setpoint with a delay, and turning the dial sends
+  # several reports in a row. Acting on each report as it arrives can copy a
+  # late, outdated value back into the VTherm, which then sends it to the TRV
+  # again, and the two values keep swapping. Wait until the TRV has gone quiet
+  # (every new report restarts this wait) and use only its settled value.
+  - delay:
+      seconds: !input settle_time
+
+  - variables:
+      trv_target: "{{ state_attr(trv, 'temperature') }}"
+      vt_target: "{{ state_attr(vtherm, 'temperature') }}"
+
+  # Only act when the settled TRV setpoint really differs from the VTherm's
+  # target. Values VTherm sent to the TRV itself match and are ignored.
+  - condition: template
+    value_template: >
+      {{ trv_target | is_number
+         and vt_target | is_number
+         and ((trv_target | float) - (vt_target | float)) | abs >= 0.1 }}
+
   - action: climate.set_temperature
     target:
       entity_id: !input vtherm_entity
     data:
-      temperature: "{{ trigger.to_state.attributes.temperature }}"
+      temperature: "{{ trv_target | float }}"

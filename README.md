@@ -27,6 +27,7 @@ This blueprint listens for setpoint changes on the TRV and, when one doesn't mat
 2. Go to **Settings → Automations & Scenes → Create automation**, choose this blueprint, and fill in:
    - **TRV climate entity**: the physical TRV (e.g. `climate.living_room_thermostat`)
    - **Versatile Thermostat entity**: the VTherm controlling it (e.g. `climate.living_room_versatile_thermostat`)
+   - **Settle time** (optional): how long the TRV's setpoint must stay unchanged before it is copied over. The 10 s default works for the TRVZB.
 
 3. Repeat for every TRV. Name each automation after its room, so traces are easy to read.
 
@@ -35,10 +36,13 @@ If one VTherm controls several TRVs, create one automation per TRV, all pointing
 ## How it works
 
 1. The automation triggers when the `temperature` attribute of the TRV's climate entity changes.
-2. It compares the new value with the VTherm's current target.
-3. If they differ, it calls `climate.set_temperature` on the VTherm with the new value.
+2. It waits until the TRV's setpoint has stayed unchanged for the **settle time** (10 s by default). Each new report from the TRV restarts the wait.
+3. It then compares the TRV's current setpoint with the VTherm's current target.
+4. If they differ, it calls `climate.set_temperature` on the VTherm with the TRV's value.
 
-When VTherm or a scheduler changes the target, VTherm updates its own target first and then writes it to the TRV. By the time the TRV reports the new value the two already match, so the automation does nothing. Only a real dial change creates a mismatch, which avoids feedback loops.
+The automation also triggers when the VTherm's target changes, for example from a scheduler, a preset or the UI. That cancels any sync still waiting, so a change made on the VTherm side always wins over a TRV report that arrives during the wait.
+
+The wait prevents feedback loops. A TRV reports a new setpoint with a delay, and outdated reports can still arrive after the VTherm has moved on. Acting on each report right away would copy an old value back into the VTherm, which then sends it to the TRV again, so the target would keep switching between two values. After the wait, the TRV has caught up with what the VTherm sent, the two match, and nothing happens. Only a real dial change leaves a difference.
 
 ## Tips
 
@@ -54,6 +58,8 @@ When VTherm or a scheduler changes the target, VTherm updates its own target fir
 | VTherm doesn't change after turning the dial | In **Developer Tools → States**, check whether the TRV's `temperature` attribute updates. If not, the problem is on the Zigbee side (e.g. slow reporting in Zigbee2MQTT), not in this blueprint. |
 | TRV updates but VTherm doesn't | Open the automation's **Traces** and see whether the condition blocked it. A value mismatch from step size is the most common cause. |
 | Target keeps jumping back | A scheduler or another automation is overwriting it. See the tips above. |
+| Target switches between two values | Update to the latest version of this blueprint (it waits for the TRV to settle). If it still happens, raise the **Settle time**. |
+| Dial change takes a few seconds to reach the VTherm | Expected: the automation waits for the settle time before copying the value. Lower it if needed, but keep it above the TRV's reporting delay. |
 | Action fails | The VTherm may be locked, or `climate.set_temperature` is not allowed in its current state (e.g. unavailable). |
 
 ## Contributing
