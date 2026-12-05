@@ -1,20 +1,25 @@
 blueprint:
   name: TRV dial to Versatile Thermostat
   author: m0g3ns
-  description: >
-    Carries a manual setpoint change made on the TRV itself (dial or buttons)
+  description: 'Carries a manual setpoint change made on the TRV itself (dial or buttons)
     over to the Versatile Thermostat that controls it.
 
 
-    Built for Versatile Thermostat `over_climate` entities using self-regulation
-    **Direct control of valve** (e.g. Sonoff TRVZB). In that mode the TRV's own
-    setpoint is ignored for heating, so a dial change would otherwise have no
-    effect.
+    Built for Versatile Thermostat `over_climate` entities using self-regulation **Direct
+    control of valve** (e.g. Sonoff TRVZB). In that mode the TRV''s own setpoint is
+    ignored for heating, so a dial change would otherwise have no effect.
 
 
-    Create one automation from this blueprint per TRV. If several TRVs belong to
-    one Versatile Thermostat, create one instance per TRV and point them all at
-    the same Versatile Thermostat.
+    Nothing is copied while the TRV or the Versatile Thermostat is off (for example
+    while the window is open), because an "off" TRV reports its frost-protection setpoint,
+    which is not a dial change.
+
+
+    Create one automation from this blueprint per TRV. If several TRVs belong to one
+    Versatile Thermostat, create one instance per TRV and point them all at the same
+    Versatile Thermostat.
+
+    '
   domain: automation
   source_url: https://github.com/m0g3ns/ha-trv-dial-to-vtherm/blob/main/trv_dial_to_vtherm.yaml
   homeassistant:
@@ -22,82 +27,88 @@ blueprint:
   input:
     trv_entity:
       name: TRV climate entity
-      description: >
-        The climate entity of the physical TRV (the underlying device of the
-        Versatile Thermostat, e.g. from Zigbee2MQTT).
+      description: 'The climate entity of the physical TRV (the underlying device
+        of the Versatile Thermostat, e.g. from Zigbee2MQTT).
+
+        '
       selector:
         entity:
           filter:
-            - domain: climate
+          - domain:
+            - climate
+          multiple: false
+          reorder: false
     vtherm_entity:
       name: Versatile Thermostat entity
-      description: >
-        The Versatile Thermostat climate entity that controls this TRV.
+      description: 'The Versatile Thermostat climate entity that controls this TRV.
+
+        '
       selector:
         entity:
           filter:
-            - domain: climate
+          - domain:
+            - climate
+          multiple: false
+          reorder: false
     settle_time:
       name: Settle time
-      description: >
-        How long the TRV's setpoint must stay unchanged before it is copied to
-        the Versatile Thermostat. Bridges the delay between VTherm sending a
-        value and the TRV reporting it, and lets you finish turning the dial.
-        Raise it if values still jump back and forth.
+      description: 'How long the TRV''s setpoint must stay unchanged before it is
+        copied to the Versatile Thermostat. Bridges the delay between VTherm sending
+        a value and the TRV reporting it, and lets you finish turning the dial. Raise
+        it if values still jump back and forth.
+
+        '
       default: 10
       selector:
         number:
-          min: 3
-          max: 60
+          min: 3.0
+          max: 60.0
           unit_of_measurement: s
           mode: box
-
+          step: 1.0
 mode: restart
 max_exceeded: silent
-
 variables:
   trv: !input trv_entity
   vtherm: !input vtherm_entity
-
 triggers:
-  - trigger: state
-    entity_id: !input trv_entity
-    attribute: temperature
-    id: trv
-  - trigger: state
-    entity_id: !input vtherm_entity
-    attribute: temperature
-    id: vtherm
-
+- trigger: state
+  entity_id: !input trv_entity
+  attribute: temperature
+  id: trv
+- trigger: state
+  entity_id: !input vtherm_entity
+  attribute: temperature
+  id: vtherm
 actions:
-  # A Versatile Thermostat target change (from a scheduler, preset, the UI or
-  # this automation) restarts the automation and lands here, which cancels any
-  # TRV sync still waiting below. The VTherm's change always wins.
-  - condition: trigger
-    id: trv
-
-  # The TRV reports a new setpoint with a delay, and turning the dial sends
-  # several reports in a row. Acting on each report as it arrives can copy a
-  # late, outdated value back into the VTherm, which then sends it to the TRV
-  # again, and the two values keep swapping. Wait until the TRV has gone quiet
-  # (every new report restarts this wait) and use only its settled value.
-  - delay:
-      seconds: !input settle_time
-
-  - variables:
-      trv_target: "{{ state_attr(trv, 'temperature') }}"
-      vt_target: "{{ state_attr(vtherm, 'temperature') }}"
-
-  # Only act when the settled TRV setpoint really differs from the VTherm's
-  # target. Values VTherm sent to the TRV itself match and are ignored.
-  - condition: template
-    value_template: >
-      {{ trv_target | is_number
-         and vt_target | is_number
-         and ((trv_target | float) - (vt_target | float)) | abs >= 0.1 }}
-
-  - action: climate.set_temperature
-    target:
-      entity_id: !input vtherm_entity
-    data:
-      temperature: "{{ trv_target | float }}"
+- condition: trigger
+  id: trv
+- delay:
+    seconds: !input settle_time
+- condition: not
+  conditions:
+  - condition: state
+    entity_id: !input trv_entity
+    state:
+    - 'off'
+    - unavailable
+    - unknown
+- condition: not
+  conditions:
+  - condition: state
+    entity_id: !input vtherm_entity
+    state:
+    - 'off'
+    - unavailable
+    - unknown
+- variables:
+    trv_target: '{{ state_attr(trv, ''temperature'') }}'
+    vt_target: '{{ state_attr(vtherm, ''temperature'') }}'
+- condition: template
+  value_template: "{{ trv_target | is_number\n   and vt_target | is_number\n   and
+    ((trv_target | float) - (vt_target | float)) | abs >= 0.1 }}\n"
+- action: climate.set_temperature
+  target:
+    entity_id: !input vtherm_entity
+  data:
+    temperature: '{{ trv_target | float }}'
